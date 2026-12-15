@@ -45,16 +45,15 @@ fn min_timeout(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
     a.map_or(b, |a_timeout| b.map_or(Some(a_timeout), |b_timeout| Some(a_timeout.min(b_timeout))))
 }
 
-fn for_each_history_sample<I: ExactSizeIterator>(
-    histories: &mut [I],
-    mut dispatch: impl FnMut(usize, I::Item),
-) {
-    let count = histories.first().map_or(0, ExactSizeIterator::len);
-    for _ in 0..count {
-        for (index, history) in histories.iter_mut().enumerate() {
-            dispatch(index, history.next().expect("Android pointers share a history length"));
-        }
-    }
+fn history_sample_indices<I: Iterator>(
+    history_len: usize,
+    mut pointers: impl FnMut() -> I,
+) -> impl Iterator<Item = (usize, usize, I::Item)> {
+    (0..history_len).flat_map(move |history_index| {
+        pointers()
+            .enumerate()
+            .map(move |(pointer_index, pointer)| (history_index, pointer_index, pointer))
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -556,22 +555,19 @@ impl EventLoop {
             app.window_event(target, GLOBAL_WINDOW, event);
         };
 
-        if motion_event.pointers().next().is_some_and(|pointer| pointer.history().len() != 0) {
-            let pointers: Vec<_> = motion_event.pointers().collect();
-            let mut histories: Vec<_> = pointers.iter().map(Pointer::history).collect();
-            for_each_history_sample(&mut histories, |index, sample| {
-                if index == 0 {
-                    self.window_target.event_timestamp =
-                        self.window_target.input_timestamp(sample.event_time());
-                }
-                dispatch(
-                    &self.window_target,
-                    &pointers[index],
-                    sample.x(),
-                    sample.y(),
-                    sample.pressure(),
-                );
-            });
+        let history_len = motion_event.pointers().next().map_or(0, |p| p.history().len());
+        for (history_index, pointer_index, pointer) in
+            history_sample_indices(history_len, || motion_event.pointers())
+        {
+            let sample = pointer
+                .history()
+                .nth(history_index)
+                .expect("Android pointers share a history length");
+            if pointer_index == 0 {
+                self.window_target.event_timestamp =
+                    self.window_target.input_timestamp(sample.event_time());
+            }
+            dispatch(&self.window_target, &pointer, sample.x(), sample.y(), sample.pressure());
         }
 
         self.window_target.event_timestamp =
@@ -1211,22 +1207,20 @@ fn scale_factor(app: &AndroidApp) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::for_each_history_sample;
+    use super::history_sample_indices;
 
     #[test]
     fn motion_history_is_replayed_in_sample_order_across_pointers() {
-        let mut histories = [[10, 20, 30].into_iter(), [11, 21, 31].into_iter()];
-        let mut dispatched = Vec::new();
-        for_each_history_sample(&mut histories, |pointer, sample| {
-            dispatched.push((pointer, sample));
-        });
+        let histories = [[10, 20, 30], [11, 21, 31]];
+        let dispatched: Vec<_> = history_sample_indices(3, || histories.iter())
+            .map(|(history_index, pointer_index, history)| (pointer_index, history[history_index]))
+            .collect();
         assert_eq!(dispatched, [(0, 10), (1, 11), (0, 20), (1, 21), (0, 30), (1, 31)]);
     }
 
     #[test]
     fn empty_motion_history_dispatches_no_samples() {
-        for_each_history_sample::<std::iter::Empty<()>>(&mut [], |_, _| unreachable!());
-        let mut histories = [std::iter::empty::<()>(), std::iter::empty()];
-        for_each_history_sample(&mut histories, |_, _| unreachable!());
+        assert_eq!(history_sample_indices(0, std::iter::empty::<()>).count(), 0);
+        assert_eq!(history_sample_indices(0, || [(), ()].into_iter()).count(), 0);
     }
 }
