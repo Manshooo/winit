@@ -42,6 +42,7 @@ changelog entry.
 
 - Add `ActiveEventLoop::event_timestamp()` for input events, implemented on
   Windows, macOS, UIKit (iOS, tvOS, visionOS), X11, Wayland, Android, and Web.
+- On Android, dispatch historical pointer movements with their individual timestamps.
 
 ### Changed
 

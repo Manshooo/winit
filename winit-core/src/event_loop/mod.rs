@@ -176,7 +176,7 @@ pub trait ActiveEventLoop: Any + fmt::Debug {
     ///   dispatched by Winit. Touch and pen events use system timestamps for individual samples
     ///   when available, falling back to the message time. These clocks have millisecond units and
     ///   can be coarse.
-    /// - **Android:** Motion and key event times.
+    /// - **Android:** Key and motion event times, including individual historical motion samples.
     /// - **macOS:** AppKit event timestamps.
     /// - **UIKit (iOS, tvOS, visionOS):** Each touch or Pencil sample uses its own
     ///   `UITouch.timestamp`. Gesture recognizer and text input callbacks do not supply a
